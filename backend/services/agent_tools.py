@@ -89,7 +89,11 @@ class Workspace:
         if state.action == "create":
             content = state.text + "\n" if state.lines else ""
             return FileChange("create", self.changed_path, content, None, None)
-        content = match_line_endings(state.text, state.base_content)
+        text = state.text
+        # load()で取り除いた終端の改行を戻す。末尾の空行を消さないため。
+        if state.lines and state.base_content.endswith("\n"):
+            text += "\n"
+        content = match_line_endings(text, state.base_content)
         if content == state.base_content:
             return None
         return FileChange(
