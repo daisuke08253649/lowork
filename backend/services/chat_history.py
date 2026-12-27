@@ -6,7 +6,11 @@ import httpx
 from sqlalchemy import delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from backend.config import OLLAMA_BASE_URL, OLLAMA_TIMEOUT_SECONDS
+from backend.config import (
+    OLLAMA_BASE_URL,
+    OLLAMA_NUM_CTX,
+    OLLAMA_TIMEOUT_SECONDS,
+)
 from backend.db.database import async_session_factory
 from backend.db.models import ChatConversation, ChatMessage
 
@@ -210,6 +214,7 @@ async def generate_conversation_title(
                     "model": model,
                     "messages": [{"role": "user", "content": prompt}],
                     "stream": False,
+                    "options": {"num_ctx": OLLAMA_NUM_CTX},
                 },
             )
             response.raise_for_status()
