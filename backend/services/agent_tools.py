@@ -199,17 +199,25 @@ def reject_literal_newline(new_text: str, old_text: str = "") -> None:
         raise ToolError("改行は「\\n」という文字ではなく、実際の改行で指定してください")
 
 
-def describe_matches(text: str, old_text: str) -> str:
+def find_matches(text: str, old_text: str) -> list[int]:
+    """一致する開始位置をすべて返す。str.countと違い、重なり合う一致も数える。"""
+    starts: list[int] = []
+    start = text.find(old_text) if old_text else -1
+    while start != -1:
+        starts.append(start)
+        start = text.find(old_text, start + 1)
+    return starts
+
+
+def describe_matches(text: str, old_text: str, starts: list[int]) -> str:
     """一致した各箇所を前の行と一緒に示し、どこを直すか選べるようにする。"""
     lines = text.split("\n")
     found: list[str] = []
-    start = text.find(old_text)
-    while start != -1 and len(found) < MATCH_PREVIEW_MAX:
+    for start in starts[:MATCH_PREVIEW_MAX]:
         first = text.count("\n", 0, start)
         last = first + old_text.removesuffix("\n").count("\n")
         excerpt = lines[max(first - MATCH_CONTEXT_LINES, 0) : last + 1]
         found.append(f"[{first + 1}行目]\n" + "\n".join(excerpt))
-        start = text.find(old_text, start + 1)
     return "\n".join(found)
 
 
@@ -220,19 +228,19 @@ def replace_text(workspace: Workspace, arguments: dict[str, object]) -> str:
     state = get_editable_state(workspace, path)
     reject_literal_newline(new_text, old_text)
     text = state.text
-    count = text.count(old_text) if old_text else 0
-    if count == 0:
+    starts = find_matches(text, old_text)
+    if not starts:
         raise ToolError(
             "old_str が見つかりません。行番号を除いた原文を指定してください"
         )
-    if count > 1:
+    if len(starts) > 1:
         raise ToolError(
-            f"{count}か所に一致するため置き換えていません。変更したい箇所の前の行から"
+            f"{len(starts)}か所に一致するため置き換えていません。変更したい箇所の前の行から"
             "含めた old_str と new_str で、もう一度呼んでください。\n"
-            f"{describe_matches(text, old_text)}"
+            f"{describe_matches(text, old_text, starts)}"
         )
 
-    start = text.index(old_text)
+    start = starts[0]
     first = text.count("\n", 0, start)
     last = first + old_text.removesuffix("\n").count("\n")
     if not all(state.seen[first : last + 1]):

@@ -81,6 +81,8 @@ def load_full_context(workspace: Workspace) -> str | None:
         try:
             numbered = preload_file(workspace, path)
         except (FileOperationError, OSError):
+            # 全文を渡さないので、読み込んだ内容は読み済みにしない。
+            workspace.files.clear()
             return None
         size += len(numbered)
         if size > FULL_CONTEXT_MAX_CHARS:
