@@ -22,6 +22,11 @@ ALLOWED_ORIGINS = PRODUCTION_ORIGINS + (
 OLLAMA_EMBEDDING_MODEL = os.environ.get("OLLAMA_EMBEDDING_MODEL", "nomic-embed-text")
 
 
+# 全ての/api/chatで同じ値を使い、モデルの再読み込みを防ぐ。長い入力のときだけ大きい値にする。
+OLLAMA_NUM_CTX = 32_768
+OLLAMA_LARGE_NUM_CTX = 65_536
+
+
 def get_ollama_base_url() -> str:
     configured_url = os.environ.get("OLLAMA_BASE_URL", "http://127.0.0.1:11434")
     parsed_url = urlparse(configured_url)
