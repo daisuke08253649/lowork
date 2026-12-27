@@ -131,7 +131,7 @@ export function ProjectChat() {
   }, [model, setModel, ollamaRecoveryToken]);
 
   useEffect(() => {
-    if (notice?.mode === "confirm" && notice.fileOp) {
+    if (notice?.mode === "confirm" && notice.fileOp && !notice.fileOpError) {
       setFileOperationError(null);
       setPreviewFileOperation(notice.fileOp);
     }
@@ -200,7 +200,14 @@ export function ProjectChat() {
     isApplyingRef.current = true;
     setIsApplying(true);
     try {
-      await applyFileOperation({ projectId, ...previewFileOperation });
+      await applyFileOperation({
+        projectId,
+        action: previewFileOperation.action,
+        filename: previewFileOperation.filename,
+        content: previewFileOperation.content,
+        // 提案の生成後にファイルが変わっていたら、上書きせず409にする。
+        expectedHash: previewFileOperation.baseHash ?? undefined,
+      });
       setAppliedFileOperation(previewFileOperation);
       setPreviewFileOperation(null);
       clearNotice();
