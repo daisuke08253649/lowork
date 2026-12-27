@@ -2,6 +2,7 @@ import asyncio
 import json
 import logging
 import re
+import time
 from collections.abc import AsyncIterator
 from datetime import datetime
 from pathlib import Path
@@ -37,6 +38,7 @@ from backend.services.file_ops import (
     apply_file_operation,
     content_hash,
     normalize_content,
+    prepare_edit,
 )
 from backend.services.indexer import index_project
 from backend.services.project import get_project
@@ -72,6 +74,9 @@ class ProjectChatResponse(BaseModel):
     message: str
     file_op: FileOperationResponse | None
     file_op_error: str | None = None
+    # 編集の場合の変更前の内容とハッシュ。差分表示と上書き防止に使う。
+    base_content: str | None = None
+    base_hash: str | None = None
     previous_content: str | None = None
     applied_content_hash: str | None = None
     mode: Literal["confirm", "auto"]
@@ -242,10 +247,37 @@ async def request_project_chat_from_ollama(
     return parse_project_chat_output(ollama_response.message.content)
 
 
+async def prepare_file_edit(
+    project_folder: str,
+    file_operation: FileOperationResponse | None,
+    started_at_ns: int,
+) -> tuple[str | None, str | None, str | None]:
+    """編集の場合は書き込む内容を整え、(エラー, 変更前の内容, ハッシュ)を返す。"""
+    if file_operation is None or file_operation.action != "edit":
+        return None, None, None
+
+    try:
+        prepared = await asyncio.to_thread(
+            prepare_edit,
+            project_folder,
+            file_operation.filename,
+            file_operation.content,
+            started_at_ns,
+        )
+    except FileOperationError as exc:
+        return str(exc), None, None
+    except (OSError, ValueError):
+        logger.warning("編集対象のファイルを読み込めませんでした", exc_info=True)
+        return "編集対象のファイルを読み込めませんでした", None, None
+    file_operation.content = prepared.content
+    return None, prepared.base_content, prepared.base_hash
+
+
 async def apply_auto_file_operation(
     project_id: str,
     project_folder: str,
     file_operation: FileOperationResponse | None,
+    expected_hash: str | None,
 ) -> tuple[str | None, str | None]:
     """自走モードのファイル操作を適用し、(エラー, 変更前の内容)を返す。"""
     if file_operation is None:
@@ -259,6 +291,7 @@ async def apply_auto_file_operation(
             file_operation.filename,
             file_operation.content,
             FILE_BACKUP_PATH / project_id,
+            expected_hash,
         )
     except InvalidFilenameError as exc:
         return str(exc), None
@@ -470,6 +503,7 @@ async def post_project_chat(
             raise HTTPException(status_code=404, detail="会話が見つかりません")
         chat_history = await get_conversation_history(request_data.conversation_id)
 
+    started_at_ns = time.time_ns()
     try:
         await index_project(
             request_data.project_id,
@@ -503,14 +537,19 @@ async def post_project_chat(
         build_project_system_prompt(build_rag_context(documents)),
         chat_history,
     )
-    file_op_error = None
+    file_op_error, base_content, base_hash = await prepare_file_edit(
+        project.folder_path,
+        output.file_op,
+        started_at_ns,
+    )
     previous_content = None
     applied_content_hash = None
-    if request_data.mode == "auto":
+    if request_data.mode == "auto" and file_op_error is None:
         file_op_error, previous_content = await apply_auto_file_operation(
             project.id,
             project.folder_path,
             output.file_op,
+            base_hash,
         )
     if previous_content is not None and output.file_op is not None:
         # 「元に戻す」時に、AIの書き込み後にファイルが変わっていないかを照合するために返す。
@@ -539,6 +578,8 @@ async def post_project_chat(
         message=output.message,
         file_op=output.file_op,
         file_op_error=file_op_error,
+        base_content=base_content,
+        base_hash=base_hash,
         previous_content=previous_content,
         applied_content_hash=applied_content_hash,
         mode=request_data.mode,

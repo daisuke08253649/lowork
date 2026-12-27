@@ -3,6 +3,7 @@ import os
 import stat
 import tempfile
 import threading
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Literal
@@ -45,6 +46,13 @@ class FileTooLargeError(FileOperationError):
 
 class UnreadableFileError(FileOperationError):
     pass
+
+
+@dataclass(frozen=True)
+class PreparedEdit:
+    content: str
+    base_content: str
+    base_hash: str
 
 
 def apply_file_operation(
@@ -130,6 +138,47 @@ def read_file(project_folder: str, filename: str) -> tuple[str, str]:
             "UTF-8のテキストとして読み込めないファイルです"
         ) from exc
     return decoded_content, content_hash(content)
+
+
+def prepare_edit(
+    project_folder: str,
+    filename: str,
+    content: str,
+    started_at_ns: int,
+) -> PreparedEdit:
+    """AIが提案した編集内容を、現在のファイルに合わせて整える。
+
+    started_at_nsより後に更新されたファイルは、AIが古い内容を元にしているため拒否する。
+    """
+    try:
+        base_content, base_hash = read_file(project_folder, filename)
+    except FileTooLargeError as exc:
+        raise FileTooLargeError("ファイルが大きすぎるため編集できません") from exc
+    # 読み込み中の変更も検知できるよう、更新日時は読み込みの後に調べる。
+    target_path = get_existing_target_path(get_project_path(project_folder), filename)
+    if target_path.stat().st_mtime_ns > started_at_ns:
+        raise FileConflictError(
+            "応答の生成中にファイルが変更されたため、編集しませんでした。"
+            "もう一度依頼してください"
+        )
+    return PreparedEdit(
+        content=match_line_endings(content, base_content),
+        base_content=base_content,
+        base_hash=base_hash,
+    )
+
+
+def match_line_endings(content: str, base_content: str) -> str:
+    """改行コードと末尾の改行を、元の内容にそろえる。
+
+    どちらも差分表示に出ないため、そろえないと利用者が気づかないまま変わる。
+    """
+    crlf_count = base_content.count("\r\n")
+    newline = "\r\n" if crlf_count * 2 > base_content.count("\n") else "\n"
+    matched = content.replace("\r\n", "\n").replace("\n", newline)
+    if matched and base_content.endswith("\n") and not matched.endswith("\n"):
+        return matched + newline
+    return matched
 
 
 def save_file(

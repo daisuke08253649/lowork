@@ -21,6 +21,8 @@ const projectChatResponseSchema = z.object({
   message: z.string(),
   file_op: projectFileOperationSchema.nullable(),
   file_op_error: z.string().nullable(),
+  base_content: z.string().nullable(),
+  base_hash: z.string().nullable(),
   previous_content: z.string().nullable(),
   applied_content_hash: z.string().nullable(),
   mode: z.enum(["confirm", "auto"]),
@@ -65,6 +67,9 @@ export type ProjectChatRequest = {
 
 export type ProjectFileOperation = {
   action: "create" | "edit";
+  // 編集の場合の変更前の内容とハッシュ
+  baseContent: string | null;
+  baseHash: string | null;
   content: string;
   filename: string;
 };
@@ -221,7 +226,11 @@ export async function sendProjectChat(
     const result = projectChatResponseSchema.parse(response.data);
     return {
       conversationId: result.conversation_id,
-      fileOp: result.file_op,
+      fileOp: result.file_op && {
+        ...result.file_op,
+        baseContent: result.base_content,
+        baseHash: result.base_hash,
+      },
       fileOpError: result.file_op_error,
       message: result.message,
       mode: result.mode,

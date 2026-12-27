@@ -7,6 +7,7 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
+import { DiffView } from "@/components/project/DiffView";
 import { Button } from "@/components/ui/button";
 import type { ProjectFileOperation } from "@/api/chat";
 
@@ -43,12 +44,21 @@ export function DiffPreview({
         <AlertDialogHeader>
           <AlertDialogTitle>{title}</AlertDialogTitle>
           <AlertDialogDescription>
-            ファイルの内容を確認してから適用してください。
+            {fileOperation?.action === "edit"
+              ? "変更点を確認してから適用してください。"
+              : "ファイルの内容を確認してから適用してください。"}
           </AlertDialogDescription>
         </AlertDialogHeader>
-        <pre className="mt-4 max-h-[50vh] overflow-auto rounded-md bg-muted p-4 text-left text-sm whitespace-pre-wrap break-words">
-          <code>{fileOperation?.content || "（内容は空です）"}</code>
-        </pre>
+        {fileOperation && fileOperation.baseContent !== null ? (
+          <DiffView
+            after={fileOperation.content}
+            before={fileOperation.baseContent}
+          />
+        ) : (
+          <pre className="mt-4 max-h-[50vh] overflow-auto rounded-md bg-muted p-4 text-left text-sm whitespace-pre-wrap break-words">
+            <code>{fileOperation?.content || "（内容は空です）"}</code>
+          </pre>
+        )}
         {error ? (
           <p className="mt-3 text-sm text-destructive">{error}</p>
         ) : null}
