@@ -32,14 +32,13 @@ from backend.services.chat_history import (
 )
 from backend.services.file_ops import (
     FileOperationError,
-    FileTooLargeError,
     InvalidFilenameError,
     TargetFileAlreadyExistsError,
     TargetFileNotFoundError,
     apply_file_operation,
     content_hash,
     normalize_content,
-    read_file,
+    prepare_edit,
 )
 from backend.services.indexer import index_project
 from backend.services.project import get_project
@@ -248,56 +247,30 @@ async def request_project_chat_from_ollama(
     return parse_project_chat_output(ollama_response.message.content)
 
 
-async def read_edit_base(
+async def prepare_file_edit(
     project_folder: str,
     file_operation: FileOperationResponse | None,
     started_at_ns: int,
 ) -> tuple[str | None, str | None, str | None]:
-    """編集対象の現在の内容を読み、(エラー, 内容, ハッシュ)を返す。
-
-    started_at_nsより後に更新されたファイルは、AIが古い内容を元にしているため拒否する。
-    """
+    """編集の場合は書き込む内容を整え、(エラー, 変更前の内容, ハッシュ)を返す。"""
     if file_operation is None or file_operation.action != "edit":
         return None, None, None
 
     try:
-        content, file_hash = await asyncio.to_thread(
-            read_file,
+        prepared = await asyncio.to_thread(
+            prepare_edit,
             project_folder,
             file_operation.filename,
+            file_operation.content,
+            started_at_ns,
         )
-        # 読み込み中の変更も検知できるよう、更新日時は読み込みの後に調べる。
-        file_stat = (Path(project_folder) / file_operation.filename).stat()
-    except FileTooLargeError:
-        return "ファイルが大きすぎるため編集できません", None, None
     except FileOperationError as exc:
         return str(exc), None, None
     except (OSError, ValueError):
         logger.warning("編集対象のファイルを読み込めませんでした", exc_info=True)
         return "編集対象のファイルを読み込めませんでした", None, None
-    if file_stat.st_mtime_ns > started_at_ns:
-        return (
-            (
-                "応答の生成中にファイルが変更されたため、編集しませんでした。"
-                "もう一度依頼してください"
-            ),
-            None,
-            None,
-        )
-    return None, content, file_hash
-
-
-def match_line_endings(content: str, base_content: str) -> str:
-    """AIが返した内容の改行コードと末尾の改行を、元のファイルにそろえる。
-
-    どちらも差分表示に出ないため、そろえないと利用者が気づかないまま変わる。
-    """
-    crlf_count = base_content.count("\r\n")
-    newline = "\r\n" if crlf_count * 2 > base_content.count("\n") else "\n"
-    matched = content.replace("\r\n", "\n").replace("\n", newline)
-    if matched and base_content.endswith("\n") and not matched.endswith("\n"):
-        return matched + newline
-    return matched
+    file_operation.content = prepared.content
+    return None, prepared.base_content, prepared.base_hash
 
 
 async def apply_auto_file_operation(
@@ -564,16 +537,11 @@ async def post_project_chat(
         build_project_system_prompt(build_rag_context(documents)),
         chat_history,
     )
-    file_op_error, base_content, base_hash = await read_edit_base(
+    file_op_error, base_content, base_hash = await prepare_file_edit(
         project.folder_path,
         output.file_op,
         started_at_ns,
     )
-    if base_content is not None and output.file_op is not None:
-        output.file_op.content = match_line_endings(
-            output.file_op.content,
-            base_content,
-        )
     previous_content = None
     applied_content_hash = None
     if request_data.mode == "auto" and file_op_error is None:
